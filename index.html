@@ -3,90 +3,1640 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ระบบตารางฉีดปลวก</title>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+    <title>ระบบบันทึกและแจ้งเตือนรอบฉีดปลวก-ฉีดแมลง (รายเดือน)</title>
+
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts: Prompt & Sarabun -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Prompt', 'Sarabun', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
     <style>
-        :root { --bg: #1a1a1a; --card-bg: #262626; --accent: #d4af37; --text: #ffffff; }
-        body { font-family: 'Kanit', sans-serif; background: var(--bg); color: var(--text); padding: 15px; margin: 0; padding-bottom: 80px; }
-        .container { max-width: 600px; margin: auto; }
-        .card { background: var(--card-bg); border-radius: 16px; padding: 20px; margin-bottom: 20px; border: 1px solid #444; }
-        
-        /* ปุ่มเพิ่มรายการ ย้ายมาด้านล่าง */
-        .btn-add { background: var(--accent); color: #000; width: 100%; padding: 18px; border-radius: 12px; border: none; font-weight: bold; cursor: pointer; margin-top: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.5); }
-        
-        .img-box { width: 60px; height: 60px; border: 2px solid var(--accent); border-radius: 50%; background-size: cover; display: flex; align-items: center; justify-content: center; cursor: pointer; background-color: #333; }
-        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 15px; }
-        .item { padding: 10px; background: #333; border-radius: 10px; text-align: center; }
-        input[type="date"] { background: #444; color: white; border: none; width: 100%; border-radius: 4px; padding: 5px; }
-        input[type="date"]:not([value=""]) { background: var(--accent); color: black; font-weight: bold; }
-        .status-select { background: #555; color: white; border: none; width: 100%; margin-top: 5px; border-radius: 4px; }
-        #photoModal { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(0,0,0,0.9); z-index: 9999; justify-content: center; align-items: center; }
+        html {
+            scroll-behavior: smooth;
+        }
+        body {
+            font-family: 'Prompt', 'Sarabun', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .code-scroll::-webkit-scrollbar {
+            height: 6px;
+            width: 6px;
+        }
+        .code-scroll::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 9999px;
+        }
     </style>
 </head>
-<body>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
 
-<div class="container">
-    <h2 style="text-align:center; color:var(--accent);">👑 ตารางสรุปงานฉีดปลวก</h2>
-    <div id="cardContainer"></div>
-    <button class="btn-add" onclick="addRow()">➕ เพิ่มลูกค้าใหม่</button>
-</div>
+    <!-- ==================== LOADING OVERLAY ==================== -->
+    <div id="loading-overlay" class="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[80] hidden flex items-center justify-center p-4">
+        <div class="bg-white px-6 py-4 rounded-2xl shadow-xl flex items-center gap-3.5 border border-slate-100">
+            <svg class="animate-spin h-5 w-5 text-emerald-600 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <span id="loading-text" class="text-sm font-medium text-slate-700">กำลังซิงค์ข้อมูลกับ Google Sheets...</span>
+        </div>
+    </div>
 
-<div id="photoModal" onclick="this.style.display='none'">
-    <img id="modalImg" style="max-width:90%; border: 3px solid var(--accent);">
-</div>
-
-<script>
-    const firebaseConfig = {
-        apiKey: "AIzaSyBVtu1ISM_BDv2QcUK5yysusJKwizUhoZE",
-        databaseURL: "https://termite-spray-default-rtdb.asia-southeast1.firebasedatabase.app",
-        projectId: "termite-spray"
-    };
-    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
-    const db = firebase.database();
-
-    db.ref('termiteSystem/customers').on('value', (snap) => {
-        const container = document.getElementById('cardContainer');
-        container.innerHTML = '';
-        const data = snap.val() || {};
-        Object.keys(data).forEach((id, index) => {
-            const row = data[id];
-            const card = document.createElement('div');
-            card.className = 'card';
-            card.innerHTML = `
-                <div style="display:flex; align-items:center; gap:10px; margin-bottom:15px;">
-                    <div style="background:var(--accent); color:#000; width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:bold;">${index + 1}</div>
-                    <input type="text" style="flex:1; background:transparent; border:none; color:white; font-size:16px; font-weight:bold;" value="${row.locationDetails || ''}" placeholder="ชื่อโครงการ..." onchange="update('${id}', 'locationDetails', this.value)">
-                    <button onclick="deleteRow('${id}')">🗑️</button>
+    <!-- ==================== HEADER ==================== -->
+    <header class="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white flex items-center justify-center shadow-sm shadow-emerald-600/20 shrink-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                    </svg>
                 </div>
-                <div style="display:flex; align-items:center; gap:15px;">
-                    <div class="img-box" style="background-image: url('${row.photoData || ''}')" onclick="openModal('${row.photoData || ''}')">📷</div>
-                    <label style="background:var(--accent); color:black; padding:5px 10px; border-radius:5px; cursor:pointer; font-size:12px;">เปลี่ยนรูป<input type="file" style="display:none" accept="image/*" onchange="uploadImg(event, '${id}')"></label>
+                <div>
+                    <h1 class="font-bold text-base sm:text-lg text-slate-900 leading-tight">บันทึกฉีดปลวก &amp; ฉีดแมลง</h1>
+                    <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span id="header-month-label" class="text-[11px] font-medium text-slate-500">ประจำเดือน ...</span>
+                        <span class="text-slate-300 text-xs">•</span>
+                        <span id="connection-badge" class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            <span id="connection-dot" class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                            <span id="connection-text">เก็บในเครื่อง (Local)</span>
+                        </span>
+                    </div>
                 </div>
-                <div class="grid" id="grid-${id}"></div>
-            `;
-            container.appendChild(card);
-            const grid = document.getElementById(`grid-${id}`);
-            for(let i=0; i<6; i++) {
-                grid.innerHTML += `
-                    <div class="item">
-                        <input type="date" value="${(row.dates && row.dates[i]) || ''}" onchange="updateVisit('${id}', ${i}, this.value)">
-                        <select class="status-select" onchange="updateStatus('${id}', ${i}, this.value)">
-                            <option value="pending" ${row.statuses && row.statuses[i] == 'pending' ? 'selected' : ''}>⏳ รอ</option>
-                            <option value="done" ${row.statuses && row.statuses[i] == 'done' ? 'selected' : ''}>✅ เข้า</option>
-                        </select>
-                    </div>`;
-            }
-        });
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <button onclick="openSettingsModal()" class="px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200/70 text-xs sm:text-sm font-medium flex items-center gap-1.5 transition">
+                    <span id="btn-settings-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+                    <span>ตั้งค่าฐานข้อมูล (Apps Script)</span>
+                </button>
+                <button onclick="openManageHousesModal()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 shadow-xs transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                    </svg>
+                    <span>จัดการบ้าน</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== MAIN CONTENT ==================== -->
+    <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+
+        <!-- 1. แถบแจ้งเตือนรอบฉีดประจำเดือน -->
+        <section id="alert-center-section" aria-label="แจ้งเตือนรอบฉีดประจำเดือน"></section>
+
+        <!-- 2. สรุปรายบ้าน -->
+        <section aria-label="สรุปรายบ้าน" class="space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+                <div>
+                    <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                        <span>สรุปรายบ้าน</span>
+                        <span id="house-count-pill" class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600">0 หลัง</span>
+                    </h2>
+                    <p class="text-xs text-slate-500">แตะที่การ์ดบ้านเพื่อกรองดูประวัติเฉพาะหลังนั้น (ปลวกทุก 3 เดือน / แมลงทุกเดือน)</p>
+                </div>
+                <button id="btn-clear-house-filter" onclick="selectHouseFilter('all')" class="hidden text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition">
+                    แสดงทั้งหมด
+                </button>
+            </div>
+
+            <div id="house-summary-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </section>
+
+        <!-- 3. ฟอร์มบันทึกช่างเข้าฉีด -->
+        <section id="quick-log-section" aria-label="บันทึกช่างเข้าฉีด" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 sm:p-6 transition-all">
+            <div class="flex items-center justify-between flex-wrap gap-2 mb-4">
+                <h2 class="font-bold text-base text-slate-800 flex items-center gap-2">
+                    <span class="w-2 h-5 rounded-full bg-emerald-600 inline-block"></span>
+                    <span>บันทึกช่างเข้าฉีด</span>
+                </h2>
+                <span class="text-xs text-slate-400">บันทึกวันที่เข้าจริง เพื่อคำนวณรอบเดือนถัดไปอัตโนมัติ</span>
+            </div>
+
+            <form id="quick-record-form" onsubmit="handleAddLog(event)" class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+                    <div class="md:col-span-4 space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <label for="input-house" class="text-xs font-semibold text-slate-600">เลือกบ้าน *</label>
+                            <button type="button" onclick="openManageHousesModal(true)" class="text-xs font-medium text-emerald-600 hover:text-emerald-700">+ เพิ่มบ้านใหม่</button>
+                        </div>
+                        <select id="input-house" onchange="onInputHouseChange()" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"></select>
+                    </div>
+
+                    <div class="md:col-span-5 space-y-1.5">
+                        <label for="input-shop" class="block text-xs font-semibold text-slate-600">ชื่อร้านปลวก <span class="font-normal text-slate-400">(ดึงร้านประจำอัตโนมัติ / แก้ไขได้)</span></label>
+                        <input type="text" id="input-shop" list="shop-suggestions" placeholder="เช่น บ.กรีนโฮม กำจัดปลวก, ร้านโปรเพสท์..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition">
+                        <datalist id="shop-suggestions"></datalist>
+                    </div>
+
+                    <div class="md:col-span-3 space-y-1.5">
+                        <label for="input-date" class="block text-xs font-semibold text-slate-600">วันที่ช่างเข้า *</label>
+                        <input type="date" id="input-date" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                    <div class="md:col-span-5 space-y-1.5">
+                        <label class="block text-xs font-semibold text-slate-600">ประเภทบริการ *</label>
+                        <input type="hidden" id="input-type" value="termite">
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" id="btn-type-termite" onclick="setServiceType('termite')" class="py-2.5 px-2 rounded-xl border-2 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition">
+                                <span>ฉีดปลวก</span>
+                                <span class="text-[10px] font-normal opacity-80 mt-0.5">ทุก 3 เดือน</span>
+                            </button>
+                            <button type="button" id="btn-type-insect" onclick="setServiceType('insect')" class="py-2.5 px-2 rounded-xl border-2 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition">
+                                <span>ฉีดแมลง</span>
+                                <span class="text-[10px] font-normal opacity-80 mt-0.5">ทุกเดือน</span>
+                            </button>
+                            <button type="button" id="btn-type-both" onclick="setServiceType('both')" class="py-2.5 px-2 rounded-xl border-2 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition">
+                                <span>ปลวก + แมลง</span>
+                                <span class="text-[10px] font-normal opacity-80 mt-0.5">พร้อมกัน</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="md:col-span-4 space-y-1.5">
+                        <label for="input-note" class="block text-xs font-semibold text-slate-600">หมายเหตุสั้นๆ <span class="font-normal text-slate-400">(ไม่บังคับ)</span></label>
+                        <input type="text" id="input-note" placeholder="เช่น ช่างสมชาย, อัดน้ำยาลงท่อ..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition">
+                    </div>
+
+                    <div class="md:col-span-3">
+                        <button type="submit" class="w-full py-2.5 px-5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-xl text-sm font-semibold shadow-sm shadow-emerald-600/20 flex items-center justify-center gap-2 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                            </svg>
+                            <span>บันทึกการเข้าฉีด</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </section>
+
+        <!-- 4. ตารางประวัติการเข้าฉีด -->
+        <section aria-label="ประวัติการเข้าฉีด" class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+            <div class="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                    <h2 class="font-bold text-base text-slate-800">ประวัติการเข้าฉีด</h2>
+                    <p id="history-subtitle" class="text-xs text-slate-500 mt-0.5">แสดงทั้งหมด</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select id="filter-house" onchange="onFilterChange()" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <option value="all">ทุกบ้าน</option>
+                    </select>
+
+                    <select id="filter-type" onchange="onFilterChange()" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <option value="all">ทุกประเภท</option>
+                        <option value="termite">ฉีดปลวก (ทุก 3 เดือน)</option>
+                        <option value="insect">ฉีดแมลง (ทุกเดือน)</option>
+                    </select>
+
+                    <select id="filter-year" onchange="onFilterChange()" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <option value="all">ทุกปี พ.ศ.</option>
+                    </select>
+
+                    <button onclick="exportCSV()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs sm:text-sm font-medium flex items-center gap-1.5 shadow-xs transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        <span>ส่งออก CSV</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="hidden md:block overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50/80 text-slate-500 text-xs uppercase border-b border-slate-100">
+                            <th class="py-3.5 px-5 font-semibold w-28">ครั้งที่</th>
+                            <th class="py-3.5 px-4 font-semibold w-36">วันที่เข้า</th>
+                            <th class="py-3.5 px-4 font-semibold">บ้าน</th>
+                            <th class="py-3.5 px-4 font-semibold">ชื่อร้านปลวก</th>
+                            <th class="py-3.5 px-4 font-semibold w-32">ประเภทบริการ</th>
+                            <th class="py-3.5 px-4 font-semibold">หมายเหตุ</th>
+                            <th class="py-3.5 px-5 font-semibold text-right w-16">ลบ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-table-body" class="divide-y divide-slate-100 text-sm"></tbody>
+                </table>
+            </div>
+
+            <div id="history-mobile-list" class="md:hidden divide-y divide-slate-100"></div>
+
+            <div id="history-empty" class="hidden py-12 px-4 text-center text-slate-400">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-10 h-10 mx-auto mb-2 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                <p class="text-sm">ยังไม่มีประวัติการเข้าฉีดตามเงื่อนไขที่เลือก</p>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="text-center py-5 px-4 text-xs text-slate-400">
+        ระบบติดตามรอบฉีดปลวก (ทุก 3 เดือน) และฉีดแมลง (ทุกเดือน) แบบแจ้งเตือนรายเดือน • รองรับการซิงค์ออนไลน์ผ่าน Google Sheets
+    </footer>
+
+    <!-- ==================== MODAL: ตั้งค่าฐานข้อมูล Google Apps Script ==================== -->
+    <div id="modal-settings" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-2xl rounded-2xl shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                    <h3 class="font-bold text-base text-slate-800">ตั้งค่าฐานข้อมูลออนไลน์ (Google Apps Script)</h3>
+                    <p class="text-xs text-slate-500">เชื่อมกับ Google Sheets เพื่อเก็บข้อมูลออนไลน์และเปิดดูร่วมกันได้ทุกอุปกรณ์</p>
+                </div>
+                <button onclick="closeModal('modal-settings')" class="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-600 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <div class="p-5 space-y-5 overflow-y-auto">
+                <form onsubmit="handleSaveScriptUrl(event)" class="space-y-3">
+                    <label for="input-script-url" class="block text-xs font-semibold text-slate-700">Google Apps Script Web App URL</label>
+                    <input type="url" id="input-script-url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white">
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div class="flex flex-wrap gap-2">
+                            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+                                บันทึกและทดสอบเชื่อมต่อ
+                            </button>
+                            <button type="button" onclick="disconnectScriptUrl()" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium transition">
+                                ใช้เฉพาะในเครื่อง
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <div class="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <span class="text-xs font-bold text-slate-700">ซิงค์ข้อมูลด้วยตนเอง (Manual Sync)</span>
+                        <span id="settings-sync-status" class="text-[11px] text-slate-500">ยังไม่เชื่อมต่อ</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button type="button" onclick="manualPullFromSheets()" class="py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                            <span>ดึงข้อมูลจาก Sheets</span>
+                        </button>
+                        <button type="button" onclick="manualPushToSheets()" class="py-2 px-3 rounded-xl bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                            </svg>
+                            <span>ส่งข้อมูลขึ้น Sheets</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <h4 class="text-sm font-bold text-slate-800">ขั้นตอนสร้างฐานข้อมูลบน Google Sheets (Code.gs)</h4>
+                        <button type="button" onclick="copyAppsScriptCode()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium flex items-center gap-1.5 transition">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                            <span>คัดลอกโค้ด Apps Script</span>
+                        </button>
+                    </div>
+
+                    <ol class="text-xs text-slate-600 space-y-1.5 list-decimal list-inside bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                        <li>สร้าง <strong>Google Sheets</strong> ไฟล์ใหม่ แล้วเปิดเมนู <strong>ส่วนขยาย (Extensions) &gt; Apps Script</strong></li>
+                        <li>ลบโค้ดเดิมในไฟล์ <code>Code.gs</code> ออก แล้ววางโค้ดด้านล่างนี้ จากนั้นกด <strong>บันทึก (Ctrl+S)</strong></li>
+                        <li>กดปุ่ม <strong>ทำให้ใช้งานได้ (Deploy) &gt; รายการใหม่ (New deployment)</strong> เลือกประเภท <strong>เว็บแอป (Web app)</strong></li>
+                        <li>ตั้งค่า "ผู้มีสิทธิ์เข้าถึง" เป็น <strong>ทุกคน (Anyone)</strong> แล้วกด Deploy จะได้ลิงก์ <code>.../exec</code> นำมาวางในช่องด้านบนครับ</li>
+                    </ol>
+
+                    <pre id="apps-script-code" class="code-scroll bg-slate-900 text-slate-100 text-[11px] leading-relaxed p-4 rounded-xl overflow-x-auto max-h-52 font-mono"></pre>
+
+                    <div class="bg-emerald-50/60 border border-emerald-200/70 rounded-xl p-3.5 text-xs text-slate-600 space-y-1">
+                        <p class="font-bold text-emerald-900">วิธีอัปโหลดไฟล์เว็บนี้ขึ้นออนไลน์เพื่อเปิดบนมือถือ (ฟรี)</p>
+                        <p>บันทึกไฟล์ <code>index.html</code> ลงเครื่อง แล้วลากไปวางบน <strong>Netlify Drop</strong> (<code>app.netlify.com/drop</code>) หรืออัปขึ้น <strong>GitHub Pages</strong> จะได้ลิงก์เว็บส่วนตัวสำหรับเปิดใช้งานบนมือถือได้ทุกที่ครับ</p>
+                    </div>
+                </div>
+
+                <hr class="border-slate-100">
+
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50/50 border border-rose-100 rounded-xl p-3.5">
+                    <div>
+                        <p class="text-xs font-bold text-slate-800">จัดการข้อมูลในระบบ</p>
+                        <p class="text-[11px] text-slate-500">ล้างข้อมูลตัวอย่างเพื่อเริ่มกรอกข้อมูลบ้านจริง หรือรีเซ็ตกลับเป็นข้อมูลตัวอย่าง</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="confirmResetSampleData()" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium transition">
+                            โหลดข้อมูลตัวอย่าง
+                        </button>
+                        <button type="button" onclick="confirmClearAllData()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition">
+                            ล้างข้อมูลตัวอย่าง (เริ่มใช้งานจริง)
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: จัดการรายชื่อบ้าน ==================== -->
+    <div id="modal-houses" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden max-h-[88vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="font-bold text-base text-slate-800">จัดการรายชื่อบ้าน</h3>
+                <button onclick="closeModal('modal-houses')" class="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-600 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <div class="p-5 space-y-4 overflow-y-auto">
+                <form onsubmit="handleAddHouse(event)" class="space-y-2.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200/70">
+                    <p class="text-xs font-bold text-slate-700">เพิ่มบ้านหลังใหม่</p>
+                    <input type="text" id="new-house-name" required placeholder="ชื่อบ้าน เช่น บ้านสวนรามอินทรา..." class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <div class="flex gap-2">
+                        <input type="text" id="new-house-shop" list="shop-suggestions" placeholder="ชื่อร้านปลวกประจำ (ไม่บังคับ)" class="flex-1 px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium shrink-0 transition">+ เพิ่ม</button>
+                    </div>
+                </form>
+
+                <div id="manage-houses-list" class="space-y-2"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: แก้ไขข้อมูลบ้านด่วน ==================== -->
+    <div id="modal-rename-house" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-[55] hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl p-5 space-y-4">
+            <h3 class="font-bold text-base text-slate-800">แก้ไขข้อมูลบ้าน</h3>
+            <form onsubmit="handleQuickRenameSubmit(event)" class="space-y-3.5">
+                <input type="hidden" id="rename-house-id">
+                <div class="space-y-1">
+                    <label for="rename-house-input" class="block text-xs font-semibold text-slate-600">ชื่อบ้าน *</label>
+                    <input type="text" id="rename-house-input" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white">
+                </div>
+                <div class="space-y-1">
+                    <label for="rename-house-shop" class="block text-xs font-semibold text-slate-600">ชื่อร้านปลวกประจำ <span class="font-normal text-slate-400">(ไม่บังคับ)</span></label>
+                    <input type="text" id="rename-house-shop" list="shop-suggestions" placeholder="เช่น บ.กรีนโฮม กำจัดปลวก" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white">
+                </div>
+                <div class="flex gap-2 pt-1">
+                    <button type="button" onclick="closeModal('modal-rename-house')" class="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-sm font-medium">ยกเลิก</button>
+                    <button type="submit" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold">บันทึกข้อมูล</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: ยืนยันการลบ/ล้างข้อมูล ==================== -->
+    <div id="modal-confirm" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-[60] hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl p-6 text-center space-y-4">
+            <div class="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+            </div>
+            <div>
+                <h3 class="font-bold text-base text-slate-800" id="confirm-title">ยืนยันการทำรายการ</h3>
+                <p class="text-sm text-slate-500 mt-1" id="confirm-desc">คุณต้องการดำเนินการต่อใช่หรือไม่?</p>
+            </div>
+            <div class="flex gap-2.5 pt-1">
+                <button onclick="closeModal('modal-confirm')" class="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-sm font-medium">ยกเลิก</button>
+                <button id="confirm-btn-ok" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-medium shadow-sm">ยืนยัน</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TOAST NOTIFICATION ==================== -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-[75] space-y-2 pointer-events-none"></div>
+
+    <!-- ==================== JAVASCRIPT ==================== -->
+    <script>
+        const KEY_HOUSES = 'pest_monthly_houses_v3';
+        const KEY_LOGS = 'pest_monthly_logs_v3';
+        const KEY_SCRIPT_URL = 'pest_monthly_apps_script_url_v3';
+
+        const SERVICE_CONFIG = {
+            termite: { label: 'ฉีดปลวก', intervalMonths: 3, cycleText: 'ทุก 3 เดือน' },
+            insect:  { label: 'ฉีดแมลง', intervalMonths: 1, cycleText: 'ทุกเดือน' }
+        };
+
+        const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+        const THAI_MONTHS_FULL  = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+        let houses = [];
+        let logs = [];
+        let scriptUrl = '';
+
+        let selectedHouseFilter = 'all';
+        let selectedTypeFilter = 'all';
+        let selectedYearFilter = 'all';
+
+        const APPS_SCRIPT_TEMPLATE = `function doGet(e) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var hSheet = getOrCreateSheet(ss, 'Houses', ['id', 'name', 'defaultShop']);
+    var lSheet = getOrCreateSheet(ss, 'Logs', ['id', 'houseId', 'houseName', 'shopName', 'type', 'date', 'note']);
+
+    return createJsonResponse({
+      status: 'ok',
+      houses: sheetToObjects(hSheet),
+      logs: sheetToObjects(lSheet)
     });
+  } catch (err) {
+    return createJsonResponse({ status: 'error', message: err.toString() });
+  }
+}
 
-    function uploadImg(e, id) { const file = e.target.files[0]; const reader = new FileReader(); reader.onloadend = () => db.ref(`termiteSystem/customers/${id}/photoData`).set(reader.result); reader.readAsDataURL(file); }
-    function openModal(src) { if(src) { document.getElementById('modalImg').src = src; document.getElementById('photoModal').style.display = 'flex'; } }
-    function update(id, f, v) { db.ref(`termiteSystem/customers/${id}`).update({[f]: v}); }
-    function updateVisit(id, i, v) { db.ref(`termiteSystem/customers/${id}/dates/${i}`).set(v); }
-    function updateStatus(id, i, v) { db.ref(`termiteSystem/customers/${id}/statuses/${i}`).set(v); }
-    function deleteRow(id) { if(confirm('ลบรายการนี้?')) db.ref(`termiteSystem/customers/${id}`).remove(); }
-    function addRow() { db.ref('termiteSystem/customers').push({locationDetails: '', dates: Array(6).fill(''), statuses: Array(6).fill('pending')}); }
-</script>
+function doPost(e) {
+  try {
+    var payload = JSON.parse(e.postData.contents);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var hSheet = getOrCreateSheet(ss, 'Houses', ['id', 'name', 'defaultShop']);
+    var lSheet = getOrCreateSheet(ss, 'Logs', ['id', 'houseId', 'houseName', 'shopName', 'type', 'date', 'note']);
+
+    if (Array.isArray(payload.houses)) {
+      overwriteSheet(hSheet, ['id', 'name', 'defaultShop'], payload.houses);
+    }
+    if (Array.isArray(payload.logs)) {
+      overwriteSheet(lSheet, ['id', 'houseId', 'houseName', 'shopName', 'type', 'date', 'note'], payload.logs);
+    }
+
+    return createJsonResponse({ status: 'ok', updatedAt: new Date().toISOString() });
+  } catch (err) {
+    return createJsonResponse({ status: 'error', message: err.toString() });
+  }
+}
+
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+  }
+  return sheet;
+}
+
+function overwriteSheet(sheet, headers, items) {
+  sheet.clearContents();
+  var rows = [headers];
+  for (var i = 0; i < items.length; i++) {
+    var item = items[i];
+    var row = [];
+    for (var j = 0; j < headers.length; j++) {
+      row.push(item[headers[j]] !== undefined && item[headers[j]] !== null ? String(item[headers[j]]) : '');
+    }
+    rows.push(row);
+  }
+  sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
+}
+
+function sheetToObjects(sheet) {
+  var values = sheet.getDataRange().getValues();
+  if (values.length <= 1) return [];
+  var headers = values[0];
+  var result = [];
+  for (var i = 1; i < values.length; i++) {
+    var obj = {};
+    for (var j = 0; j < headers.length; j++) {
+      var val = values[i][j];
+      if (val instanceof Date) {
+        val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+      }
+      obj[headers[j]] = String(val);
+    }
+    if (obj.id) result.push(obj);
+  }
+  return result;
+}
+
+function createJsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+        // ==================== MONTHLY & DATE HELPERS ====================
+        function getTodayISO() {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        // แปลงวันที่ทุกรูปแบบ (เช่น "Mon Oct 12 2026 00:00:00 GMT+0700", "2026-10-12T...", "2026-10-12") ให้เป็น YYYY-MM-DD เสมอ
+        function normalizeDateISO(rawDate) {
+            if (!rawDate) return getTodayISO();
+            const str = String(rawDate).trim();
+
+            // กรณีเป็น YYYY-MM-DD หรือ YYYY-MM-DDTHH:mm:ss...
+            const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (isoMatch) {
+                return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+            }
+
+            // กรณี Google Sheets ส่ง Date string แบบยาว เช่น "Mon Oct 12 2026 00:00:00 GMT+0700 (เวลาอินโดจีน)"
+            const cleaned = str.replace(/\s*\(.*?\)\s*$/, '');
+            const parsed = new Date(cleaned);
+            if (!isNaN(parsed.getTime())) {
+                const y = parsed.getFullYear();
+                const m = String(parsed.getMonth() + 1).padStart(2, '0');
+                const d = String(parsed.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
+            return getTodayISO();
+        }
+
+        function getCurrentMonthIndex() {
+            const now = new Date();
+            return now.getFullYear() * 12 + now.getMonth();
+        }
+
+        function getMonthIndexFromISO(dateStr) {
+            const iso = normalizeDateISO(dateStr);
+            const [y, m] = iso.split('-').map(Number);
+            return y * 12 + (m - 1);
+        }
+
+        function formatMonthIndexShort(monthIndex) {
+            const year = Math.floor(monthIndex / 12);
+            const month = monthIndex % 12;
+            const shortThaiYear = String(year + 543).slice(-2);
+            return `${THAI_MONTHS_SHORT[month]} ${shortThaiYear}`;
+        }
+
+        function formatMonthIndexFull(monthIndex) {
+            const year = Math.floor(monthIndex / 12);
+            const month = monthIndex % 12;
+            return `${THAI_MONTHS_FULL[month]} ${year + 543}`;
+        }
+
+        function makeSampleDateMonthsOffset(monthsOffset, day = 12) {
+            const now = new Date();
+            const target = new Date(now.getFullYear(), now.getMonth() + monthsOffset, Math.min(day, 28));
+            const y = target.getFullYear();
+            const m = String(target.getMonth() + 1).padStart(2, '0');
+            const d = String(target.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatThaiDate(dateStr) {
+            if (!dateStr) return '-';
+            const iso = normalizeDateISO(dateStr);
+            const parts = iso.split('-');
+            if (parts.length !== 3) return dateStr;
+            const y = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10) - 1;
+            const d = parseInt(parts[2], 10);
+            if (isNaN(y) || isNaN(m) || isNaN(d) || !THAI_MONTHS_SHORT[m]) return dateStr;
+            return `${d} ${THAI_MONTHS_SHORT[m]} ${y + 543}`;
+        }
+
+        function getBuddhistYear(dateStr) {
+            if (!dateStr) return '';
+            const iso = normalizeDateISO(dateStr);
+            const y = parseInt(iso.split('-')[0], 10);
+            return isNaN(y) ? '' : String(y + 543);
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function getMonthlyServiceStatus(houseId, type) {
+            const matching = logs
+                .filter(l => l.houseId === houseId && l.type === type)
+                .sort((a, b) => b.date.localeCompare(a.date));
+
+            if (matching.length === 0) {
+                return {
+                    count: 0,
+                    lastDate: null,
+                    dueMonthIndex: null,
+                    dueLabelShort: '-',
+                    monthsDiff: null,
+                    level: 'none',
+                    badgeText: 'ยังไม่มีประวัติ',
+                    badgeClass: 'bg-slate-100 text-slate-500 border-slate-200'
+                };
+            }
+
+            const lastDate = matching[0].date;
+            const lastMonthIndex = getMonthIndexFromISO(lastDate);
+            const dueMonthIndex = lastMonthIndex + SERVICE_CONFIG[type].intervalMonths;
+            const currentMonthIndex = getCurrentMonthIndex();
+            const dueLabelShort = formatMonthIndexShort(dueMonthIndex);
+            const monthsDiff = currentMonthIndex - dueMonthIndex;
+
+            if (monthsDiff > 0) {
+                return {
+                    count: matching.length,
+                    lastDate,
+                    dueMonthIndex,
+                    dueLabelShort,
+                    monthsDiff,
+                    level: 'overdue',
+                    badgeText: `เลยรอบ ${monthsDiff} เดือน (กำหนด ${dueLabelShort})`,
+                    shortBadgeText: `เลยรอบแล้ว (${dueLabelShort})`,
+                    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200'
+                };
+            } else if (monthsDiff === 0) {
+                return {
+                    count: matching.length,
+                    lastDate,
+                    dueMonthIndex,
+                    dueLabelShort,
+                    monthsDiff: 0,
+                    level: 'due',
+                    badgeText: `ถึงรอบเดือนนี้ (${dueLabelShort})`,
+                    shortBadgeText: `ถึงรอบเดือนนี้ (${dueLabelShort})`,
+                    badgeClass: 'bg-amber-50 text-amber-800 border-amber-300'
+                };
+            } else {
+                return {
+                    count: matching.length,
+                    lastDate,
+                    dueMonthIndex,
+                    dueLabelShort,
+                    monthsDiff,
+                    level: 'ok',
+                    badgeText: `รอบถัดไป: ${dueLabelShort}`,
+                    shortBadgeText: `รอบถัดไป: ${dueLabelShort}`,
+                    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                };
+            }
+        }
+
+        // ==================== SAMPLE DATA & STORAGE ====================
+        function getDefaultSampleData() {
+            const today = getTodayISO();
+            return {
+                houses: [
+                    { id: 'h_1', name: 'บ้านสวนรามอินทรา', defaultShop: 'บ.กรีนโฮม กำจัดปลวก' },
+                    { id: 'h_2', name: 'บ้านทาวน์โฮมลาดพร้าว', defaultShop: 'ร้านโปรเพสท์ เซอร์วิส' },
+                    { id: 'h_3', name: 'บ้านพักตากอากาศหัวหิน', defaultShop: 'สยามการ์ด แมลงและปลวก' }
+                ],
+                logs: [
+                    { id: 'l_101', houseId: 'h_1', shopName: 'บ.กรีนโฮม กำจัดปลวก', type: 'termite', date: makeSampleDateMonthsOffset(-6, 10), note: 'อัดน้ำยาลงท่อรอบบ้าน' },
+                    { id: 'l_102', houseId: 'h_1', shopName: 'บ.กรีนโฮม กำจัดปลวก', type: 'termite', date: makeSampleDateMonthsOffset(-3, 14), note: 'ช่างสมชาย ตรวจเช็กรอบบ้าน' },
+                    { id: 'l_103', houseId: 'h_1', shopName: 'บ.กรีนโฮม กำจัดปลวก', type: 'insect',  date: makeSampleDateMonthsOffset(-3, 14), note: 'พ่นกันยุงและมดรอบสวน' },
+                    { id: 'l_104', houseId: 'h_1', shopName: 'บ.กรีนโฮม กำจัดปลวก', type: 'insect',  date: makeSampleDateMonthsOffset(-2, 12), note: 'พ่นกำจัดแมลงรอบตัวบ้าน' },
+
+                    { id: 'l_201', houseId: 'h_2', shopName: 'ร้านโปรเพสท์ เซอร์วิส', type: 'termite', date: makeSampleDateMonthsOffset(-4, 18), note: 'ฉีดปลวกประจำไตรมาส' },
+                    { id: 'l_202', houseId: 'h_2', shopName: 'ร้านโปรเพสท์ เซอร์วิส', type: 'termite', date: makeSampleDateMonthsOffset(-1, 16), note: 'อัดน้ำยาและเช็คจุดเสี่ยงในครัว' },
+                    { id: 'l_203', houseId: 'h_2', shopName: 'ร้านโปรเพสท์ เซอร์วิส', type: 'insect',  date: makeSampleDateMonthsOffset(-1, 16), note: 'พ่นกันมดและแมลงสาบ' },
+
+                    { id: 'l_301', houseId: 'h_3', shopName: 'สยามการ์ด แมลงและปลวก', type: 'termite', date: today, note: 'ฉีดปลวกรอบบ้านและโรงจอดรถ' },
+                    { id: 'l_302', houseId: 'h_3', shopName: 'สยามการ์ด แมลงและปลวก', type: 'insect',  date: today, note: 'พ่นหมอกควันกันยุง' }
+                ]
+            };
+        }
+
+        function saveLocalData() {
+            try {
+                localStorage.setItem(KEY_HOUSES, JSON.stringify(houses));
+                localStorage.setItem(KEY_LOGS, JSON.stringify(logs));
+            } catch (err) {
+                console.error('LocalStorage save error:', err);
+            }
+        }
+
+        function loadLocalData() {
+            try {
+                const rawH = localStorage.getItem(KEY_HOUSES);
+                const rawL = localStorage.getItem(KEY_LOGS);
+                if (rawH !== null && rawL !== null) {
+                    const parsedH = JSON.parse(rawH);
+                    const parsedL = JSON.parse(rawL);
+                    houses = Array.isArray(parsedH)
+                        ? parsedH.map(h => ({
+                            id: h.id || ('h_' + Date.now()),
+                            name: h.name || 'ไม่ระบุชื่อบ้าน',
+                            defaultShop: h.defaultShop || ''
+                        }))
+                        : [];
+                    logs = Array.isArray(parsedL)
+                        ? parsedL.map(l => ({
+                            id: l.id || ('l_' + Date.now()),
+                            houseId: l.houseId || '',
+                            shopName: l.shopName || '',
+                            type: l.type === 'insect' ? 'insect' : 'termite',
+                            date: normalizeDateISO(l.date),
+                            note: l.note || ''
+                        }))
+                        : [];
+                } else {
+                    const sample = getDefaultSampleData();
+                    houses = sample.houses;
+                    logs = sample.logs;
+                    saveLocalData();
+                }
+            } catch (err) {
+                console.error('LocalStorage load error:', err);
+                const sample = getDefaultSampleData();
+                houses = sample.houses;
+                logs = sample.logs;
+            }
+        }
+
+        // ==================== GOOGLE APPS SCRIPT SYNC ====================
+        function showLoading(show, text = 'กำลังซิงค์ข้อมูลกับ Google Sheets...') {
+            document.getElementById('loading-text').textContent = text;
+            document.getElementById('loading-overlay').classList.toggle('hidden', !show);
+        }
+
+        function updateConnectionUI() {
+            const badge = document.getElementById('connection-badge');
+            const dot = document.getElementById('connection-dot');
+            const text = document.getElementById('connection-text');
+            const btnDot = document.getElementById('btn-settings-dot');
+            const modalStatus = document.getElementById('settings-sync-status');
+
+            if (scriptUrl) {
+                badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse';
+                text.textContent = 'เชื่อมต่อออนไลน์แล้ว';
+                btnDot.className = 'w-2 h-2 rounded-full bg-emerald-500 shrink-0';
+                if (modalStatus) modalStatus.textContent = 'เชื่อมต่อ Google Sheets แล้ว';
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200';
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
+                text.textContent = 'เก็บในเครื่อง (Local)';
+                btnDot.className = 'w-2 h-2 rounded-full bg-slate-400 shrink-0';
+                if (modalStatus) modalStatus.textContent = 'โหมดเก็บข้อมูลในเครื่อง';
+            }
+        }
+
+        async function pullFromGoogleSheets(showNotify = false) {
+            if (!scriptUrl) return false;
+            showLoading(true, 'กำลังดึงข้อมูลจาก Google Sheets...');
+            try {
+                const res = await fetch(scriptUrl);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (data.status === 'ok') {
+                    houses = Array.isArray(data.houses)
+                        ? data.houses.map(h => ({
+                            id: String(h.id || ('h_' + Date.now())),
+                            name: String(h.name || 'ไม่ระบุชื่อบ้าน'),
+                            defaultShop: String(h.defaultShop || '')
+                        }))
+                        : [];
+                    logs = Array.isArray(data.logs)
+                        ? data.logs.map(l => ({
+                            id: String(l.id || ('l_' + Date.now())),
+                            houseId: String(l.houseId || ''),
+                            shopName: String(l.shopName || ''),
+                            type: l.type === 'insect' ? 'insect' : 'termite',
+                            date: normalizeDateISO(l.date),
+                            note: String(l.note || '')
+                        }))
+                        : [];
+                    saveLocalData();
+                    renderAll();
+                    if (showNotify) showToast('ดึงข้อมูลจาก Google Sheets เรียบร้อยแล้ว');
+                    return true;
+                }
+                throw new Error(data.message || 'ข้อมูลตอบกลับไม่ถูกต้อง');
+            } catch (err) {
+                console.error('Pull error:', err);
+                showToast('เชื่อมต่อ Google Sheets ไม่สำเร็จ กรุณาตรวจสอบ URL หรือสิทธิ์การเข้าถึง (Anyone)', 'error');
+                return false;
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        async function pushToGoogleSheets(showNotify = false) {
+            if (!scriptUrl) return true;
+            showLoading(true, 'กำลังซิงค์ข้อมูลขึ้น Google Sheets...');
+            try {
+                const normalizedHouses = houses.map(h => ({
+                    id: h.id,
+                    name: h.name || '',
+                    defaultShop: h.defaultShop || ''
+                }));
+                const normalizedLogs = logs.map(l => ({
+                    id: l.id,
+                    houseId: l.houseId,
+                    houseName: (houses.find(h => h.id === l.houseId) || {}).name || '',
+                    shopName: l.shopName || '',
+                    type: l.type,
+                    date: normalizeDateISO(l.date),
+                    note: l.note || ''
+                }));
+
+                const res = await fetch(scriptUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ houses: normalizedHouses, logs: normalizedLogs })
+                });
+                const text = await res.text();
+                try {
+                    const json = JSON.parse(text);
+                    if (json.status && json.status !== 'ok') {
+                        throw new Error(json.message || 'Sync Error');
+                    }
+                } catch (_) {}
+                if (showNotify) showToast('ส่งข้อมูลขึ้น Google Sheets เรียบร้อยแล้ว');
+                return true;
+            } catch (err) {
+                console.error('Push error:', err);
+                showToast('ส่งข้อมูลขึ้น Google Sheets ไม่สำเร็จ (บันทึกไว้ในเครื่องเรียบร้อย)', 'error');
+                return false;
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        async function manualPullFromSheets() {
+            if (!scriptUrl) {
+                showToast('กรุณาวางลิงก์ Apps Script URL และบันทึกก่อน', 'error');
+                return;
+            }
+            await pullFromGoogleSheets(true);
+        }
+
+        async function manualPushToSheets() {
+            if (!scriptUrl) {
+                showToast('กรุณาวางลิงก์ Apps Script URL และบันทึกก่อน', 'error');
+                return;
+            }
+            await pushToGoogleSheets(true);
+        }
+
+        // ==================== RENDER UI ====================
+        function renderAll() {
+            const currentFullMonth = formatMonthIndexFull(getCurrentMonthIndex());
+            document.getElementById('header-month-label').textContent = `ประจำเดือน ${currentFullMonth}`;
+
+            updateConnectionUI();
+            renderMonthlyAlertBanner();
+            renderHouseSummary();
+            renderSelectOptions();
+            renderShopSuggestions();
+            renderYearFilter();
+            renderHistory();
+        }
+
+        function renderMonthlyAlertBanner() {
+            const container = document.getElementById('alert-center-section');
+            const currentFullMonth = formatMonthIndexFull(getCurrentMonthIndex());
+            const alerts = [];
+
+            houses.forEach(h => {
+                ['termite', 'insect'].forEach(type => {
+                    const st = getMonthlyServiceStatus(h.id, type);
+                    if (st.level === 'overdue' || st.level === 'due') {
+                        alerts.push({
+                            houseId: h.id,
+                            houseName: h.name,
+                            defaultShop: h.defaultShop || '',
+                            type,
+                            typeLabel: SERVICE_CONFIG[type].label,
+                            ...st
+                        });
+                    }
+                });
+            });
+
+            alerts.sort((a, b) => b.monthsDiff - a.monthsDiff);
+
+            if (alerts.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-emerald-50 border border-emerald-200/90 rounded-2xl p-4 sm:p-5 flex items-center gap-3.5 shadow-2xs">
+                        <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 class="text-sm sm:text-base font-bold text-emerald-900">เดือนนี้ครบทุกรอบแล้ว (${currentFullMonth})</h2>
+                            <p class="text-xs text-emerald-700 mt-0.5">ไม่มีบ้านที่เลยรอบหรือถึงกำหนดฉีดปลวกและฉีดแมลงในเดือนนี้</p>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            const overdueCount = alerts.filter(a => a.level === 'overdue').length;
+            const dueCount = alerts.filter(a => a.level === 'due').length;
+            const bannerStyle = overdueCount > 0 ? 'border-rose-200 bg-rose-50/60' : 'border-amber-200 bg-amber-50/70';
+            const titleColor = overdueCount > 0 ? 'text-rose-900' : 'text-amber-900';
+            const iconBg = overdueCount > 0 ? 'bg-rose-600' : 'bg-amber-500';
+
+            container.innerHTML = `
+                <div class="rounded-2xl border ${bannerStyle} p-4 sm:p-5 space-y-3.5 shadow-2xs">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl ${iconBg} text-white flex items-center justify-center shrink-0">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                                </svg>
+                            </div>
+                            <div>
+                                <h2 class="text-sm sm:text-base font-bold ${titleColor}">แจ้งเตือนรอบฉีดประจำเดือน ${currentFullMonth}</h2>
+                                <p class="text-xs text-slate-600">
+                                    ${overdueCount > 0 ? `<span class="font-semibold text-rose-700">เลยรอบแล้ว ${overdueCount} รายการ</span>` : ''}
+                                    ${overdueCount > 0 && dueCount > 0 ? ' • ' : ''}
+                                    ${dueCount > 0 ? `<span class="font-semibold text-amber-800">ถึงรอบเดือนนี้ ${dueCount} รายการ</span>` : ''}
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        ${alerts.map(a => `
+                            <div class="bg-white rounded-xl border ${a.level === 'overdue' ? 'border-rose-200' : 'border-amber-200'} p-3.5 flex items-center justify-between gap-3 shadow-2xs">
+                                <div class="min-w-0 space-y-1">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="text-xs font-bold px-2 py-0.5 rounded-md ${a.type === 'termite' ? 'bg-amber-100 text-amber-800' : 'bg-teal-100 text-teal-800'}">
+                                            ${a.typeLabel}
+                                        </span>
+                                        <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(a.houseName)}</span>
+                                        ${a.defaultShop ? `<span class="text-[11px] font-medium text-slate-500 truncate">• ${escapeHtml(a.defaultShop)}</span>` : ''}
+                                    </div>
+                                    <div class="flex items-center gap-2 flex-wrap text-xs">
+                                        <span class="px-2 py-0.5 rounded-full border font-semibold ${a.badgeClass}">${a.badgeText}</span>
+                                        <span class="text-slate-400">ครั้งล่าสุด: ${formatThaiDate(a.lastDate)}</span>
+                                    </div>
+                                </div>
+                                <button onclick="prefillLogForm('${a.houseId}', '${a.type}')" class="shrink-0 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition">
+                                    บันทึกการเข้าฉีด
+                                </button>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHouseSummary() {
+            const grid = document.getElementById('house-summary-grid');
+            document.getElementById('house-count-pill').textContent = `${houses.length} หลัง`;
+            document.getElementById('btn-clear-house-filter').classList.toggle('hidden', selectedHouseFilter === 'all');
+
+            if (houses.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center">
+                        <p class="text-sm text-slate-500 mb-3">ยังไม่มีรายชื่อบ้านในระบบ</p>
+                        <button onclick="openManageHousesModal(true)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium">+ เพิ่มบ้านหลังแรก</button>
+                    </div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = houses.map(h => {
+                const termite = getMonthlyServiceStatus(h.id, 'termite');
+                const insect = getMonthlyServiceStatus(h.id, 'insect');
+                const isSelected = selectedHouseFilter === h.id;
+
+                return `
+                    <div onclick="selectHouseFilter('${h.id}')" class="cursor-pointer bg-white rounded-2xl border p-4 sm:p-5 transition-all space-y-3.5 ${
+                        isSelected
+                            ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-md'
+                            : 'border-slate-200/90 hover:border-emerald-300 hover:shadow-sm'
+                    }">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0 space-y-0.5">
+                                <h3 class="font-bold text-base text-slate-900 leading-snug truncate">${escapeHtml(h.name)}</h3>
+                                ${h.defaultShop ? `
+                                    <div class="flex items-center gap-1 text-xs text-teal-700 font-medium truncate" title="ร้านปลวกประจำ: ${escapeHtml(h.defaultShop)}">
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5 shrink-0 text-teal-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                                        </svg>
+                                        <span class="truncate">${escapeHtml(h.defaultShop)}</span>
+                                    </div>
+                                ` : ''}
+                                ${isSelected ? '<span class="inline-block text-[11px] font-semibold text-emerald-600">กำลังกรองดูประวัติบ้านนี้</span>' : ''}
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                                <button onclick="openQuickRenameModal('${h.id}')" title="แก้ไขข้อมูลบ้าน" class="p-1.5 text-slate-400 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                    </svg>
+                                </button>
+                                <button onclick="confirmDeleteHouse('${h.id}')" title="ลบบ้าน" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="p-3 rounded-xl bg-slate-50/90 border border-slate-100 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                                    ฉีดปลวก <span class="font-normal text-slate-500">(ทุก 3 เดือน)</span>
+                                </span>
+                                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ${termite.badgeClass}">
+                                    ${termite.shortBadgeText || termite.badgeText}
+                                </span>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px] text-slate-500">
+                                <span>เข้าแล้ว <strong class="text-slate-700">${termite.count} ครั้ง</strong></span>
+                                <span>ล่าสุด: ${termite.lastDate ? formatThaiDate(termite.lastDate) : '-'}</span>
+                            </div>
+                        </div>
+
+                        <div class="p-3 rounded-xl bg-slate-50/90 border border-slate-100 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                                    <span class="w-2 h-2 rounded-full bg-teal-500"></span>
+                                    ฉีดแมลง <span class="font-normal text-slate-500">(ทุกเดือน)</span>
+                                </span>
+                                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ${insect.badgeClass}">
+                                    ${insect.shortBadgeText || insect.badgeText}
+                                </span>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px] text-slate-500">
+                                <span>เข้าแล้ว <strong class="text-slate-700">${insect.count} ครั้ง</strong></span>
+                                <span>ล่าสุด: ${insect.lastDate ? formatThaiDate(insect.lastDate) : '-'}</span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderSelectOptions() {
+            const inputHouse = document.getElementById('input-house');
+            const filterHouse = document.getElementById('filter-house');
+            const prevVal = inputHouse.value;
+
+            if (houses.length === 0) {
+                inputHouse.innerHTML = '<option value="">-- กรุณาเพิ่มบ้านก่อน --</option>';
+            } else {
+                inputHouse.innerHTML = houses.map(h => `<option value="${h.id}">${escapeHtml(h.name)}</option>`).join('');
+                if (houses.some(h => h.id === prevVal)) inputHouse.value = prevVal;
+            }
+
+            filterHouse.innerHTML = '<option value="all">ทุกบ้าน</option>' +
+                houses.map(h => `<option value="${h.id}">${escapeHtml(h.name)}</option>`).join('');
+            filterHouse.value = houses.some(h => h.id === selectedHouseFilter) ? selectedHouseFilter : 'all';
+        }
+
+        function renderShopSuggestions() {
+            const datalist = document.getElementById('shop-suggestions');
+            if (!datalist) return;
+            const shopSet = new Set();
+            houses.forEach(h => { if (h.defaultShop && h.defaultShop.trim()) shopSet.add(h.defaultShop.trim()); });
+            logs.forEach(l => { if (l.shopName && l.shopName.trim()) shopSet.add(l.shopName.trim()); });
+
+            datalist.innerHTML = Array.from(shopSet)
+                .sort((a, b) => a.localeCompare(b, 'th'))
+                .map(shop => `<option value="${escapeHtml(shop)}"></option>`)
+                .join('');
+        }
+
+        function onInputHouseChange() {
+            const houseSelect = document.getElementById('input-house');
+            const shopInput = document.getElementById('input-shop');
+            if (!houseSelect || !shopInput) return;
+            const houseId = houseSelect.value;
+            const house = houses.find(h => h.id === houseId);
+            shopInput.value = (house && house.defaultShop) ? house.defaultShop : '';
+        }
+
+        function renderYearFilter() {
+            const select = document.getElementById('filter-year');
+            if (!select) return;
+            const years = Array.from(new Set(logs.map(l => getBuddhistYear(l.date)).filter(Boolean)))
+                .sort((a, b) => Number(b) - Number(a));
+            select.innerHTML = '<option value="all">ทุกปี พ.ศ.</option>' +
+                years.map(y => `<option value="${y}">พ.ศ. ${y}</option>`).join('');
+            select.value = years.includes(selectedYearFilter) ? selectedYearFilter : 'all';
+        }
+
+        function getEnrichedLogs() {
+            const grouped = {};
+            logs.forEach(l => {
+                const key = `${l.houseId}__${l.type}`;
+                if (!grouped[key]) grouped[key] = [];
+                grouped[key].push(l);
+            });
+
+            const numMap = {};
+            Object.keys(grouped).forEach(key => {
+                grouped[key]
+                    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+                    .forEach((l, idx) => { numMap[l.id] = idx + 1; });
+            });
+
+            return logs.map(l => ({
+                ...l,
+                visitNumber: numMap[l.id] || 1,
+                houseName: (houses.find(h => h.id === l.houseId) || {}).name || 'บ้านที่ถูกลบ'
+            }));
+        }
+
+        function renderHistory() {
+            const enriched = getEnrichedLogs()
+                .filter(l => {
+                    const matchHouse = selectedHouseFilter === 'all' || l.houseId === selectedHouseFilter;
+                    const matchType = selectedTypeFilter === 'all' || l.type === selectedTypeFilter;
+                    const matchYear = selectedYearFilter === 'all' || getBuddhistYear(l.date) === selectedYearFilter;
+                    return matchHouse && matchType && matchYear;
+                })
+                .sort((a, b) => b.date.localeCompare(a.date) || b.visitNumber - a.visitNumber);
+
+            const houseLabel = selectedHouseFilter === 'all' ? 'ทุกบ้าน' : (houses.find(h => h.id === selectedHouseFilter)?.name || '');
+            const typeLabel = selectedTypeFilter === 'all' ? '' : ` • ${SERVICE_CONFIG[selectedTypeFilter].label}`;
+            const yearLabel = selectedYearFilter === 'all' ? '' : ` • ปี พ.ศ. ${selectedYearFilter}`;
+            document.getElementById('history-subtitle').textContent = `${houseLabel}${typeLabel}${yearLabel} (${enriched.length} รายการ)`;
+
+            const tbody = document.getElementById('history-table-body');
+            const mobileList = document.getElementById('history-mobile-list');
+            const emptyBox = document.getElementById('history-empty');
+
+            if (enriched.length === 0) {
+                tbody.innerHTML = '';
+                mobileList.innerHTML = '';
+                emptyBox.classList.remove('hidden');
+                return;
+            }
+            emptyBox.classList.add('hidden');
+
+            const getTypePill = (type) => type === 'termite'
+                ? '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">ฉีดปลวก</span>'
+                : '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200">ฉีดแมลง</span>';
+
+            tbody.innerHTML = enriched.map(l => `
+                <tr class="hover:bg-slate-50/80 transition">
+                    <td class="py-3.5 px-5">
+                        <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700">
+                            ครั้งที่ ${l.visitNumber}
+                        </span>
+                    </td>
+                    <td class="py-3.5 px-4 font-medium text-slate-700 whitespace-nowrap">${formatThaiDate(l.date)}</td>
+                    <td class="py-3.5 px-4 font-semibold text-slate-900">${escapeHtml(l.houseName)}</td>
+                    <td class="py-3.5 px-4 text-slate-700">${l.shopName ? escapeHtml(l.shopName) : '<span class="text-slate-300">-</span>'}</td>
+                    <td class="py-3.5 px-4">${getTypePill(l.type)}</td>
+                    <td class="py-3.5 px-4 text-slate-500">${l.note ? escapeHtml(l.note) : '<span class="text-slate-300">-</span>'}</td>
+                    <td class="py-3.5 px-5 text-right">
+                        <button onclick="confirmDeleteLog('${l.id}')" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition" title="ลบรายการ">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+
+            mobileList.innerHTML = enriched.map(l => `
+                <div class="p-4 flex items-start justify-between gap-3">
+                    <div class="space-y-1.5 min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            ${getTypePill(l.type)}
+                            <span class="text-xs font-semibold text-slate-500">ครั้งที่ ${l.visitNumber}</span>
+                            <span class="text-sm font-bold text-slate-900">${escapeHtml(l.houseName)}</span>
+                        </div>
+                        <div class="text-xs font-medium text-slate-600">วันที่เข้า: ${formatThaiDate(l.date)}</div>
+                        ${l.shopName ? `<div class="text-xs font-medium text-teal-700">ร้านปลวก: ${escapeHtml(l.shopName)}</div>` : ''}
+                        ${l.note ? `<p class="text-xs text-slate-500 break-words">${escapeHtml(l.note)}</p>` : ''}
+                    </div>
+                    <button onclick="confirmDeleteLog('${l.id}')" class="p-2 text-slate-400 hover:text-rose-600 bg-slate-50 rounded-xl shrink-0" aria-label="ลบ">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        </svg>
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        // ==================== FORM & FILTER INTERACTIONS ====================
+        function setServiceType(type) {
+            document.getElementById('input-type').value = type;
+            const styles = {
+                termite: {
+                    active: 'py-2.5 px-2 rounded-xl border-2 border-amber-500 bg-amber-50 text-amber-900 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition',
+                    idle:   'py-2.5 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-500 hover:bg-slate-50 text-xs font-medium flex flex-col items-center justify-center leading-tight transition'
+                },
+                insect: {
+                    active: 'py-2.5 px-2 rounded-xl border-2 border-teal-500 bg-teal-50 text-teal-900 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition',
+                    idle:   'py-2.5 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-500 hover:bg-slate-50 text-xs font-medium flex flex-col items-center justify-center leading-tight transition'
+                },
+                both: {
+                    active: 'py-2.5 px-2 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-emerald-900 text-xs font-semibold flex flex-col items-center justify-center leading-tight transition',
+                    idle:   'py-2.5 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-500 hover:bg-slate-50 text-xs font-medium flex flex-col items-center justify-center leading-tight transition'
+                }
+            };
+
+            ['termite', 'insect', 'both'].forEach(key => {
+                const btn = document.getElementById(`btn-type-${key}`);
+                btn.className = (key === type) ? styles[key].active : styles[key].idle;
+            });
+        }
+
+        function prefillLogForm(houseId, type) {
+            document.getElementById('input-house').value = houseId;
+            onInputHouseChange();
+            setServiceType(type);
+            document.getElementById('input-date').value = getTodayISO();
+
+            const section = document.getElementById('quick-log-section');
+            section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            section.classList.add('ring-2', 'ring-emerald-400');
+            setTimeout(() => section.classList.remove('ring-2', 'ring-emerald-400'), 1400);
+            document.getElementById('input-note').focus({ preventScroll: true });
+        }
+
+        function selectHouseFilter(houseId) {
+            selectedHouseFilter = (selectedHouseFilter === houseId && houseId !== 'all') ? 'all' : houseId;
+            document.getElementById('filter-house').value = selectedHouseFilter;
+            renderHouseSummary();
+            renderHistory();
+        }
+
+        function onFilterChange() {
+            selectedHouseFilter = document.getElementById('filter-house').value;
+            selectedTypeFilter = document.getElementById('filter-type').value;
+            selectedYearFilter = document.getElementById('filter-year').value;
+            renderHouseSummary();
+            renderHistory();
+        }
+
+        async function handleAddLog(event) {
+            event.preventDefault();
+            const houseId = document.getElementById('input-house').value;
+            const shopName = document.getElementById('input-shop').value.trim();
+            const type = document.getElementById('input-type').value;
+            const date = normalizeDateISO(document.getElementById('input-date').value);
+            const note = document.getElementById('input-note').value.trim();
+
+            if (!houseId) {
+                showToast('กรุณาเพิ่มและเลือกบ้านก่อนบันทึก', 'error');
+                openManageHousesModal(true);
+                return;
+            }
+
+            const nowId = Date.now();
+            if (type === 'both') {
+                logs.push({ id: `l_${nowId}_t`, houseId, shopName, type: 'termite', date, note });
+                logs.push({ id: `l_${nowId}_i`, houseId, shopName, type: 'insect',  date, note });
+            } else {
+                logs.push({ id: `l_${nowId}`, houseId, shopName, type, date, note });
+            }
+
+            saveLocalData();
+            document.getElementById('input-note').value = '';
+            document.getElementById('input-date').value = getTodayISO();
+            renderAll();
+
+            await pushToGoogleSheets(false);
+            const houseName = houses.find(h => h.id === houseId)?.name || '';
+            const label = type === 'both' ? 'ฉีดปลวก + ฉีดแมลง' : SERVICE_CONFIG[type].label;
+            showToast(`บันทึก${label} "${houseName}" เรียบร้อย`);
+        }
+
+        function confirmDeleteLog(logId) {
+            const target = logs.find(l => l.id === logId);
+            if (!target) return;
+            const houseName = houses.find(h => h.id === target.houseId)?.name || '';
+
+            openConfirmDialog(
+                'ลบประวัติการเข้าฉีด',
+                `ต้องการลบรายการ${SERVICE_CONFIG[target.type].label}ของ "${houseName}" วันที่ ${formatThaiDate(target.date)} ใช่หรือไม่?`,
+                async () => {
+                    logs = logs.filter(l => l.id !== logId);
+                    saveLocalData();
+                    renderAll();
+                    await pushToGoogleSheets(false);
+                    showToast('ลบประวัติเรียบร้อยแล้ว');
+                }
+            );
+        }
+
+        // ==================== จัดการรายชื่อบ้าน ====================
+        function openManageHousesModal(focusInput = false) {
+            renderManageHousesList();
+            openModal('modal-houses');
+            if (focusInput) {
+                setTimeout(() => document.getElementById('new-house-name').focus(), 80);
+            }
+        }
+
+        function renderManageHousesList() {
+            const container = document.getElementById('manage-houses-list');
+            if (houses.length === 0) {
+                container.innerHTML = '<p class="text-center text-sm text-slate-400 py-6">ยังไม่มีรายชื่อบ้าน กรุณาเพิ่มบ้านด้านบน</p>';
+                return;
+            }
+            container.innerHTML = houses.map(h => {
+                const count = logs.filter(l => l.houseId === h.id).length;
+                return `
+                    <div class="flex items-start justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <div class="flex-1 min-w-0 space-y-1">
+                            <input type="text" value="${escapeHtml(h.name)}" id="house-input-${h.id}"
+                                onblur="handleRenameHouse('${h.id}')"
+                                onkeydown="if(event.key==='Enter'){this.blur();}"
+                                class="w-full bg-transparent font-semibold text-sm text-slate-800 px-2 py-1 rounded-lg hover:bg-white focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition">
+                            <input type="text" value="${escapeHtml(h.defaultShop || '')}" id="house-shop-${h.id}" list="shop-suggestions"
+                                placeholder="เพิ่มชื่อร้านปลวกประจำ..."
+                                onblur="handleRenameHouse('${h.id}')"
+                                onkeydown="if(event.key==='Enter'){this.blur();}"
+                                class="w-full bg-transparent text-xs text-teal-700 placeholder:text-slate-400 px-2 py-1 rounded-lg hover:bg-white focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition">
+                            <span class="block text-[11px] text-slate-400 px-2">บันทึกแล้ว ${count} รายการ</span>
+                        </div>
+                        <button type="button" onclick="confirmDeleteHouse('${h.id}')" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition shrink-0" title="ลบบ้าน">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                            </svg>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function handleAddHouse(event) {
+            event.preventDefault();
+            const inputName = document.getElementById('new-house-name');
+            const inputShop = document.getElementById('new-house-shop');
+            const name = inputName.value.trim();
+            const defaultShop = inputShop.value.trim();
+            if (!name) return;
+
+            const newHouse = { id: 'h_' + Date.now(), name, defaultShop };
+            houses.push(newHouse);
+            saveLocalData();
+            inputName.value = '';
+            inputShop.value = '';
+            renderManageHousesList();
+            renderAll();
+            document.getElementById('input-house').value = newHouse.id;
+            onInputHouseChange();
+
+            await pushToGoogleSheets(false);
+            showToast(`เพิ่ม "${name}" เรียบร้อยแล้ว`);
+        }
+
+        async function handleRenameHouse(houseId) {
+            const inputName = document.getElementById(`house-input-${houseId}`);
+            const inputShop = document.getElementById(`house-shop-${houseId}`);
+            const house = houses.find(h => h.id === houseId);
+            if (!inputName || !house) return;
+            const newName = inputName.value.trim();
+            const newShop = inputShop ? inputShop.value.trim() : (house.defaultShop || '');
+
+            if (!newName) {
+                inputName.value = house.name;
+                return;
+            }
+            if (newName !== house.name || newShop !== (house.defaultShop || '')) {
+                house.name = newName;
+                house.defaultShop = newShop;
+                saveLocalData();
+                renderAll();
+                if (document.getElementById('input-house').value === houseId) {
+                    onInputHouseChange();
+                }
+                await pushToGoogleSheets(false);
+                showToast('บันทึกข้อมูลบ้านเรียบร้อย');
+            }
+        }
+
+        function openQuickRenameModal(houseId) {
+            const house = houses.find(h => h.id === houseId);
+            if (!house) return;
+            document.getElementById('rename-house-id').value = house.id;
+            document.getElementById('rename-house-input').value = house.name;
+            document.getElementById('rename-house-shop').value = house.defaultShop || '';
+            openModal('modal-rename-house');
+            setTimeout(() => document.getElementById('rename-house-input').focus(), 80);
+        }
+
+        async function handleQuickRenameSubmit(event) {
+            event.preventDefault();
+            const id = document.getElementById('rename-house-id').value;
+            const newName = document.getElementById('rename-house-input').value.trim();
+            const newShop = document.getElementById('rename-house-shop').value.trim();
+            const house = houses.find(h => h.id === id);
+            if (!house || !newName) return;
+
+            house.name = newName;
+            house.defaultShop = newShop;
+            saveLocalData();
+            closeModal('modal-rename-house');
+            renderAll();
+            if (document.getElementById('input-house').value === id) {
+                onInputHouseChange();
+            }
+            await pushToGoogleSheets(false);
+            showToast('บันทึกข้อมูลบ้านเรียบร้อย');
+        }
+
+        function confirmDeleteHouse(houseId) {
+            const house = houses.find(h => h.id === houseId);
+            if (!house) return;
+            const count = logs.filter(l => l.houseId === houseId).length;
+            const desc = count > 0
+                ? `บ้าน "${house.name}" มีประวัติอยู่ ${count} รายการ หากลบประวัติทั้งหมดของบ้านนี้จะถูกลบไปด้วย ยืนยันหรือไม่?`
+                : `ต้องการลบ "${house.name}" ออกจากรายชื่อใช่หรือไม่?`;
+
+            openConfirmDialog('ลบรายชื่อบ้าน', desc, async () => {
+                houses = houses.filter(h => h.id !== houseId);
+                logs = logs.filter(l => l.houseId !== houseId);
+                if (selectedHouseFilter === houseId) selectedHouseFilter = 'all';
+                saveLocalData();
+                renderManageHousesList();
+                renderAll();
+                await pushToGoogleSheets(false);
+                showToast(`ลบ "${house.name}" เรียบร้อยแล้ว`);
+            });
+        }
+
+        // ==================== SETTINGS & DATA MANAGEMENT ====================
+        function openSettingsModal() {
+            document.getElementById('input-script-url').value = scriptUrl;
+            document.getElementById('apps-script-code').textContent = APPS_SCRIPT_TEMPLATE;
+            updateConnectionUI();
+            openModal('modal-settings');
+        }
+
+        async function handleSaveScriptUrl(event) {
+            event.preventDefault();
+            const url = document.getElementById('input-script-url').value.trim();
+            if (!url) return;
+
+            scriptUrl = url;
+            localStorage.setItem(KEY_SCRIPT_URL, scriptUrl);
+            updateConnectionUI();
+
+            const ok = await pullFromGoogleSheets(true);
+            if (ok) closeModal('modal-settings');
+        }
+
+        function disconnectScriptUrl() {
+            scriptUrl = '';
+            localStorage.removeItem(KEY_SCRIPT_URL);
+            updateConnectionUI();
+            showToast('สลับกลับเป็นโหมดเก็บข้อมูลในเครื่องแล้ว');
+        }
+
+        function confirmClearAllData() {
+            openConfirmDialog(
+                'ล้างข้อมูลทั้งหมด',
+                'รายชื่อบ้านและประวัติการเข้าฉีดทั้งหมดในเครื่องจะถูกล้างออก เพื่อให้คุณเริ่มกรอกข้อมูลจริง ยืนยันหรือไม่?',
+                async () => {
+                    houses = [];
+                    logs = [];
+                    selectedHouseFilter = 'all';
+                    saveLocalData();
+                    closeModal('modal-settings');
+                    renderAll();
+                    if (scriptUrl) await pushToGoogleSheets(false);
+                    showToast('ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว');
+                }
+            );
+        }
+
+        function confirmResetSampleData() {
+            openConfirmDialog(
+                'โหลดข้อมูลตัวอย่าง',
+                'ต้องการแทนที่ข้อมูลปัจจุบันด้วยข้อมูลตัวอย่าง 3 หลัง เพื่อทดสอบระบบแจ้งเตือนรายเดือนใช่หรือไม่?',
+                async () => {
+                    const sample = getDefaultSampleData();
+                    houses = sample.houses;
+                    logs = sample.logs;
+                    selectedHouseFilter = 'all';
+                    saveLocalData();
+                    closeModal('modal-settings');
+                    renderAll();
+                    if (scriptUrl) await pushToGoogleSheets(false);
+                    showToast('โหลดข้อมูลตัวอย่างเรียบร้อยแล้ว');
+                }
+            );
+        }
+
+        function copyAppsScriptCode() {
+            const textarea = document.createElement('textarea');
+            textarea.value = APPS_SCRIPT_TEMPLATE;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('คัดลอกโค้ด Apps Script เรียบร้อยแล้ว');
+            } catch (err) {
+                showToast('ไม่สามารถคัดลอกได้ กรุณาคลุมดำแล้วคัดลอกเอง', 'error');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        // ==================== EXPORT CSV (UTF-8 BOM) ====================
+        function exportCSV() {
+            const enriched = getEnrichedLogs().sort((a, b) => b.date.localeCompare(a.date));
+            if (enriched.length === 0) {
+                showToast('ยังไม่มีข้อมูลสำหรับส่งออก', 'error');
+                return;
+            }
+
+            const escapeCSV = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+            const headers = ['ครั้งที่ (รายบ้าน/ประเภท)', 'วันที่เข้า (พ.ศ.)', 'วันที่ (ค.ศ.)', 'ชื่อบ้าน', 'ชื่อร้านปลวก', 'ประเภทบริการ', 'หมายเหตุ'];
+            const rows = enriched.map(l => [
+                `ครั้งที่ ${l.visitNumber}`,
+                formatThaiDate(l.date),
+                normalizeDateISO(l.date),
+                l.houseName,
+                l.shopName || '',
+                SERVICE_CONFIG[l.type].label,
+                l.note || ''
+            ]);
+
+            const csvContent = '\uFEFF' + [
+                headers.map(escapeCSV).join(','),
+                ...rows.map(r => r.map(escapeCSV).join(','))
+            ].join('\n');
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `บันทึกฉีดปลวกแมลง_${getTodayISO()}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('ส่งออกไฟล์ CSV เรียบร้อยแล้ว');
+        }
+
+        // ==================== MODAL & TOAST HELPERS ====================
+        function openModal(id) {
+            document.getElementById(id).classList.remove('hidden');
+        }
+
+        function closeModal(id) {
+            document.getElementById(id).classList.add('hidden');
+        }
+
+        function openConfirmDialog(title, desc, onConfirm) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-desc').textContent = desc;
+            const okBtn = document.getElementById('confirm-btn-ok');
+            okBtn.onclick = () => {
+                closeModal('modal-confirm');
+                onConfirm();
+            };
+            openModal('modal-confirm');
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const bg = type === 'error' ? 'bg-rose-600' : 'bg-slate-900';
+
+            toast.className = `${bg} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 transition-all duration-300 opacity-0 translate-y-2 pointer-events-auto`;
+            toast.innerHTML = `
+                <span class="w-2 h-2 rounded-full ${type === 'error' ? 'bg-rose-200' : 'bg-emerald-400'} shrink-0"></span>
+                <span>${escapeHtml(message)}</span>
+            `;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => toast.classList.remove('opacity-0', 'translate-y-2'));
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // ==================== INIT ====================
+        window.addEventListener('DOMContentLoaded', async () => {
+            scriptUrl = localStorage.getItem(KEY_SCRIPT_URL) || 'https://script.google.com/macros/s/AKfycbwu-Af4hzissqDQX65SyiBUpSbBXye5XxCVLPUFSrfRSTQNg2XPKAFUwHWJUGgl0S2QIQ/exec';
+            document.getElementById('input-date').value = getTodayISO();
+            setServiceType('termite');
+
+            if (scriptUrl) {
+                const ok = await pullFromGoogleSheets(false);
+                if (!ok) {
+                    loadLocalData();
+                    renderAll();
+                }
+            } else {
+                loadLocalData();
+                renderAll();
+            }
+            onInputHouseChange();
+        });
+    </script>
 </body>
 </html>
